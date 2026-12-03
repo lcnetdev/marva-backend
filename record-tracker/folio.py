@@ -41,11 +41,13 @@ def _records(response):
 
 
 def pick_source_record(records):
-    """The current MARC bib record of an instance: ACTUAL before anything else, then the
-    highest generation."""
+    """The current MARC bib record of an instance. FOLIO sends one; should there be more, a
+    deleted one comes last, and where the state and generation are given (not every endpoint
+    gives them) ACTUAL and the highest generation come first."""
     if not records:
         return None
-    return sorted(records, key=lambda r: (r.get("state") == "ACTUAL", r.get("generation") or 0))[-1]
+    return sorted(records, key=lambda r: (not r.get("deleted"), r.get("state") in (None, "ACTUAL"),
+                                          r.get("generation") or 0))[-1]
 
 
 def new_client():
@@ -142,6 +144,12 @@ class Folio:
         }
 
 
+def _iso(value):
+    from tracker import aware
+    moment = aware(value)
+    return moment.isoformat() if moment else None
+
+
 def _summary(record):
     """The few things that show a source record is the right one, without the whole record."""
     content = (record.get("parsedRecord") or {}).get("content")
@@ -157,12 +165,20 @@ def _summary(record):
             if tag in ("001", "010", "245") and tag not in first:
                 first[tag] = value if isinstance(value, str) else " ".join(
                     f"${code} {text}" for sub in value.get("subfields", []) for code, text in sub.items())
+    metadata = record.get("metadata") or {}
     return {
-        "id": record.get("id") or record.get("recordId"),
+        # what FOLIO sent, by name: the two endpoints do not send the same things
+        "keys": sorted(record),
+        "recordId": record.get("recordId"),
+        "id": record.get("id"),
+        "snapshotId": record.get("snapshotId"),
+        "deleted": record.get("deleted"),
         "state": record.get("state"),
         "generation": record.get("generation"),
-        "updatedDate": (record.get("metadata") or {}).get("updatedDate"),
-        "updatedByUserId": (record.get("metadata") or {}).get("updatedByUserId"),
+        # as FOLIO sent it (the stream endpoint sends epoch milliseconds), and as the tracker reads it
+        "updatedDateRaw": metadata.get("updatedDate"),
+        "updatedDate": _iso(metadata.get("updatedDate")),
+        "updatedByUserId": metadata.get("updatedByUserId"),
         "hasMarc": isinstance(content, dict),
         "fieldCount": len(fields),
         "leader": content.get("leader") if isinstance(content, dict) else None,

@@ -70,14 +70,27 @@ def test_diagnose_walks_every_step(client):
     assert instance["found"] == 1 and instance["instance"]["id"] == INSTANCE["id"] and instance["instance"]["version"] == 4
     stream, plain = report["steps"][2], report["steps"][3]
     assert stream["used"] is True and "used" not in plain
-    assert stream["record"] == {"id": "c88178e2", "state": "ACTUAL", "generation": 3,
-                                "updatedDate": "2026-11-30T10:00:00.000+00:00", "updatedByUserId": "u-1",
+    assert stream["record"] == {"keys": ["generation", "metadata", "parsedRecord", "recordId", "state"],
+                                "recordId": "c88178e2", "id": None, "snapshotId": None, "deleted": None,
+                                "state": "ACTUAL", "generation": 3,
+                                "updatedDateRaw": "2026-11-30T10:00:00.000+00:00",
+                                "updatedDate": "2026-11-30T10:00:00+00:00", "updatedByUserId": "u-1",
                                 "hasMarc": True, "fieldCount": 3, "leader": "00000cam a2200000 i 4500",
                                 "fields": {"001": HRID, "010": "$a   2023522364", "245": "$a A title / $c someone."}}
     assert client.calls[0] == ("/instance-storage/instances", {"query": f'hrid=="{HRID}"', "limit": 2})
     assert client.calls[1][1]["instanceId"] == INSTANCE["id"]
     assert "snapshot" not in report and client.closed
     assert "password" not in json.dumps(report).lower()
+
+
+def test_diagnose_reads_the_stream_endpoints_epoch_dates(client):
+    # production FOLIO: the stream endpoint dates a record in epoch milliseconds, and sends
+    # neither a state nor a generation
+    client.answers[STREAM] = {"recordId": "8f28f66e", "snapshotId": "s-1", "deleted": False,
+                              "metadata": {"updatedDate": 1796152201532}, "parsedRecord": RECORD["parsedRecord"]}
+    record = folio.diagnose(HRID)["steps"][2]["record"]
+    assert record["updatedDateRaw"] == 1796152201532 and record["updatedDate"] == "2026-12-01T19:10:01.532000+00:00"
+    assert record["generation"] is None and record["snapshotId"] == "s-1"
 
 
 def test_diagnose_full_includes_what_the_tracker_would_keep(client):

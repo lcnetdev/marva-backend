@@ -38,15 +38,28 @@ def utcnow():
 
 
 def aware(value):
-    """A datetime with a timezone (Mongo hands them back without one, in UTC), or None."""
-    if value is None:
-        return None
+    """A datetime with a timezone, or None, from what Mongo hands back (no timezone, UTC) or
+    what FOLIO sends: an ISO string from most endpoints, epoch milliseconds from the source
+    record stream."""
     if isinstance(value, str):
+        text = value.strip()
+        if text.lstrip("-").isdigit():
+            value = int(text)
+        else:
+            try:
+                value = dateparser.parse(text)
+            except (ValueError, OverflowError):
+                return None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
         try:
-            value = dateparser.parse(value)
-        except (ValueError, OverflowError):
+            return datetime.fromtimestamp(value / 1000 if abs(value) > 1e11 else value, timezone.utc)
+        except (ValueError, OverflowError, OSError):
             return None
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    if not isinstance(value, datetime):
+        return None
+    return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
 def parse_eid(raw):
@@ -81,11 +94,15 @@ def snapshot_meta(snapshot):
     source_meta = source.get("metadata") or {}
     return {
         "instanceId": instance.get("id"),
+        # FOLIO counts the instance's version up on every change to it
         "instanceVersion": instance.get("_version"),
-        "instanceUpdatedDate": instance_meta.get("updatedDate"),
-        "srsId": source.get("id") or source.get("recordId"),
+        "instanceUpdatedDate": aware(instance_meta.get("updatedDate")),
+        "srsId": source.get("recordId") or source.get("id"),
+        # the data import job that wrote this version of the MARC
+        "srsSnapshotId": source.get("snapshotId"),
+        # only some FOLIO endpoints say which generation a source record is
         "generation": source.get("generation"),
-        "updatedDate": source_meta.get("updatedDate") or instance_meta.get("updatedDate"),
+        "updatedDate": aware(source_meta.get("updatedDate")) or aware(instance_meta.get("updatedDate")),
         "updatedByUserId": source_meta.get("updatedByUserId") or instance_meta.get("updatedByUserId"),
         "hasMarc": content is not None,
         "marcSha256": sha,
@@ -289,20 +306,21 @@ class Tracker:
         attempts = (session["before"].get("attempts") or 0) + 1
         try:
             snapshot = self.folio.fetch(session["hrid"])
+            if snapshot is None:
+                before = {"status": "not_found", "attempts": attempts, "fetchedAt": now}
+            else:
+                before = {"status": "ok", "attempts": attempts, "fetchedAt": now,
+                          "file": self.write_snapshot(session, "before.folio.json", snapshot),
+                          **snapshot_meta(snapshot)}
         except Exception as e:
+            message = str(e) or type(e).__name__
             if attempts < settings.BEFORE_ATTEMPTS:
-                before = {"status": "pending", "attempts": attempts, "message": str(e),
+                before = {"status": "pending", "attempts": attempts, "message": message,
                           "nextAt": now + timedelta(seconds=settings.BEFORE_RETRY_SECONDS)}
             else:
-                before = {"status": "error", "attempts": attempts, "message": str(e)}
+                before = {"status": "error", "attempts": attempts, "message": message}
             self.sessions.update_one({"_id": session["_id"]}, {"$set": {"before": before}})
             return
-        if snapshot is None:
-            before = {"status": "not_found", "attempts": attempts, "fetchedAt": now}
-        else:
-            before = {"status": "ok", "attempts": attempts, "fetchedAt": now,
-                      "file": self.write_snapshot(session, "before.folio.json", snapshot),
-                      **snapshot_meta(snapshot)}
         # a read that only got through after the record was posted may not be a "before" any more
         current = self.sessions.find_one({"_id": session["_id"]}, {"posts": 1}) or {}
         if current.get("posts"):
@@ -331,27 +349,25 @@ class Tracker:
         check = {"at": now, "attempt": attempts, "post": post.get("n")}
         try:
             snapshot = self.folio.fetch(hrid)
-        except Exception as e:
-            outcome = "error"
-            check.update(status="error", message=str(e))
-        else:
             if snapshot is None:
                 outcome = "not_found"
                 check.update(status="not_found")
             else:
                 meta = snapshot_meta(snapshot)
                 landed = self._landed(session, post, meta)
-                outcome = "done" if landed else "not_landed"
-                check.update(status="ok", landed=landed, **meta)
                 before_sha = (session.get("before") or {}).get("marcSha256")
-                if before_sha and meta["marcSha256"]:
-                    check["marcSameAsBefore"] = meta["marcSha256"] == before_sha
+                same = {"marcSameAsBefore": meta["marcSha256"] == before_sha} if before_sha and meta["marcSha256"] else {}
                 # the same MARC as the last look is not written out twice
                 previous = next((c for c in reversed(session.get("checks") or [])
                                  if c.get("file") and c.get("marcSha256") == meta["marcSha256"]
                                  and c.get("instanceVersion") == meta["instanceVersion"]), None)
-                check["file"] = previous["file"] if previous else self.write_snapshot(
+                file = previous["file"] if previous else self.write_snapshot(
                     session, f"after-{attempts}.folio.json", snapshot)
+                outcome = "done" if landed else "not_landed"
+                check.update(status="ok", landed=landed, file=file, **same, **meta)
+        except Exception as e:
+            outcome = "error"
+            check.update(status="error", message=str(e) or type(e).__name__)
 
         final = outcome == "done" or attempts >= settings.FOLLOWUP_ATTEMPTS
         new_state = {"status": outcome if final else "pending", "attempts": attempts, "post": post.get("n"),

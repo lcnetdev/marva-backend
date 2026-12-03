@@ -52,7 +52,7 @@ when a step fails. Nothing is stored.
 | :-- | :-- | :-- |
 | `login` | `POST /authn/login-with-expiry` | URL, tenant, username, password |
 | `instance` | `GET /instance-storage/instances?query=hrid=="…"` | `found`, and the instance's UUID, version and last update |
-| `sourceRecord` | `GET /source-storage/stream/source-records?instanceId=…` | the MARC: `generation`, `updatedDate`, `fieldCount`, the 001 / 010 / 245 |
+| `sourceRecord` | `GET /source-storage/stream/source-records?instanceId=…` | the MARC: `updatedDate`, `fieldCount`, the 001 / 010 / 245, and the names of everything FOLIO sent (`keys`) |
 | `sourceRecord` | `GET /source-storage/source-records?instanceId=…` | the same record from the other endpoint |
 
 Both source record endpoints are always tried, so a missing permission shows on the one it
@@ -110,7 +110,7 @@ One document per session in Mongo (`bfe2.recordTracker`):
 | `eId`, `hrid`, `lccn`, `user`, `region` | which record, whose session |
 | `origin` | `LOAD_FROM_LCCN`, `LOAD_FROM_COPYCAT`, `CREATED_RECORD`, or `PUBLISH` (no load was seen) |
 | `dir` | the session's directory under the data directory |
-| `before` | `status` (`ok`, `not_found`, `error`, `none`, `pending`), `file`, FOLIO's `generation`, `updatedDate`, `updatedByUserId`, `marcSha256`; `fetchedAfterPost` if FOLIO was only read after a post |
+| `before` | `status` (`ok`, `not_found`, `error`, `none`, `pending`), `file`, and from FOLIO: `instanceVersion` (counts up on every change), `updatedDate`, `updatedByUserId`, `srsSnapshotId` (the import job that wrote the MARC), `marcSha256`; `fetchedAfterPost` if FOLIO was only read after a post |
 | `posts[]` | `n`, `postedAt`, `bf`, `marc` (files), `bf2marc` (stylesheet version), `marcError` if the conversion failed |
 | `lcapClicks[]` | when "Open in LCAP" was clicked |
 | `followUp` | `status`: `pending`, `done` (FOLIO changed after the post), `not_landed` (it never did), `not_found`, `error`, `skipped` (no HRID) |
@@ -154,6 +154,5 @@ cd util-service && npx jest __tests__/integration/recordTracker.test.js
 - **Comparing the records.** The MARC comes in two forms (MARCXML from the conversion,
   MARC-in-JSON from FOLIO); pymarc reads both.
 - **Clearing out old files.** Everything is kept. A session is about 10 KB on disk.
-- The FOLIO calls (`/instance-storage/instances` by HRID, then
-  `/source-storage/stream/source-records` by instance UUID, the calls foliar makes) have only
-  been run against a stand-in, not against FOLIO itself. Run the connection test above first.
+- **A whole session against production.** The FOLIO reads work there (the connection test
+  above); a load, post and follow-up of a real record has only been run against a stand-in.

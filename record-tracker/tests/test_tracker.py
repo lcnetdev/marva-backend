@@ -1,6 +1,7 @@
 import gzip
 import json
 import os
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -373,7 +374,68 @@ def test_source_records_come_as_a_dict_a_list_or_a_collection():
 def test_snapshot_meta_of_an_instance_without_marc():
     meta = tracker_module.snapshot_meta({"instance": {"id": "x", "metadata": {"updatedDate": "2026-01-01T00:00:00Z"}},
                                          "sourceRecord": None})
-    assert meta["hasMarc"] is False and meta["marcSha256"] is None and meta["updatedDate"] == "2026-01-01T00:00:00Z"
+    assert meta["hasMarc"] is False and meta["marcSha256"] is None
+    assert meta["updatedDate"] == datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+def test_folio_dates_come_as_iso_strings_or_epoch_milliseconds():
+    expected = datetime(2026, 12, 1, 19, 10, 1, 532000, tzinfo=timezone.utc)
+    assert tracker_module.aware("2026-12-01T19:10:01.532+00:00") == expected
+    assert tracker_module.aware("2026-12-01T14:10:01.532-05:00") == expected
+    assert tracker_module.aware(1796152201532) == expected
+    assert tracker_module.aware("1796152201532") == expected
+    assert tracker_module.aware(1796152201.532) == expected
+    assert tracker_module.aware(datetime(2026, 12, 1, 19, 10, 1, 532000)) == expected
+    for nothing in (None, "", "soon", True, {"a": 1}):
+        assert tracker_module.aware(nothing) is None
+
+
+def production_record(hrid, updated_ms, title="Before"):
+    """As production FOLIO's stream endpoint sends it: epoch milliseconds, no state, no generation."""
+    record = folio_record(hrid, None, title=title)
+    record["sourceRecord"] = {"recordId": "8f28f66e-75eb-4923-b336-90d137285e33", "snapshotId": "snap-1",
+                              "deleted": False, "metadata": {"updatedDate": updated_ms, "updatedByUserId": "u-1"},
+                              "parsedRecord": record["sourceRecord"]["parsedRecord"]}
+    record["instance"]["metadata"]["updatedDate"] = "2026-11-01T00:00:00.000+00:00"
+    return record
+
+
+def test_follow_up_with_production_folios_dates(tracker, folio, clock):
+    ms = lambda moment: int(moment.timestamp() * 1000)
+    folio.records[HRID] = production_record(HRID, ms(clock()) - 86400000)
+    tracker.handle_event(LOAD)
+    tracker.run_due()
+    before = session(tracker)["before"]
+    assert before["status"] == "ok" and before["generation"] is None and before["srsSnapshotId"] == "snap-1"
+    assert tracker_module.aware(before["updatedDate"]) == clock() - timedelta(days=1)
+
+    tracker.handle_publish({"eId": EID, "rdfxml": rdf()})
+    clock.forward(minutes=61)
+    tracker.run_due()                                   # not imported yet
+    assert session(tracker)["followUp"]["status"] == "pending"
+    folio.records[HRID] = production_record(HRID, ms(clock()), title="Imported")
+    clock.forward(minutes=61)
+    tracker.run_due()
+    s = session(tracker)
+    assert s["followUp"]["status"] == "done"
+    assert [c["landed"] for c in s["checks"]] == [False, True] and s["checks"][1]["marcSameAsBefore"] is False
+
+
+def test_a_job_that_breaks_is_recorded_not_left_running(tracker, folio, clock, monkeypatch):
+    folio.records[HRID] = folio_record(HRID, iso(clock, days=-1))
+    tracker.handle_event(LOAD)
+    tracker.handle_publish({"eId": EID, "rdfxml": rdf()})
+
+    def full_disk(*args, **kwargs):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(tracker, "write_snapshot", full_disk)
+    tracker.run_due()
+    assert session(tracker)["before"]["status"] == "pending" and "No space" in session(tracker)["before"]["message"]
+    clock.forward(minutes=61)
+    tracker.run_due()
+    s = session(tracker)
+    assert s["followUp"]["status"] == "pending" and s["checks"][0]["status"] == "error"
+    assert tracker.sessions.count_documents({"$or": [{"before.status": "running"}, {"followUp.status": "running"}]}) == 0
 
 
 def test_a_before_read_after_the_post_is_marked(tracker, folio, clock):
