@@ -117,7 +117,7 @@ class Folio:
                 return None
             instance = instances[0]
 
-            source, last_error = None, None
+            source, endpoint, last_error = None, None, None
             for path, _key in SOURCE_RECORD_PATHS:
                 try:
                     records = get_source_records(client, path, instance["id"])
@@ -126,6 +126,7 @@ class Folio:
                     continue
                 source = pick_source_record(records)
                 if source is not None:
+                    endpoint = path
                     break
             if source is None and last_error is not None and instance.get("source") in (None, "MARC"):
                 raise last_error
@@ -140,6 +141,9 @@ class Folio:
             "hrid": hrid,
             "fetchedAt": datetime.now(timezone.utc).isoformat(),
             "instance": instance,
+            # the two endpoints give the same record a different recordId (and date format),
+            # so which one answered is kept with it
+            "sourceRecordEndpoint": endpoint,
             "sourceRecord": source,
         }
 
@@ -232,7 +236,7 @@ def diagnose(hrid, full=False):
                              "source": instance.get("source"), "version": instance.get("_version"),
                              "updatedDate": (instance.get("metadata") or {}).get("updatedDate")}
 
-        source = None
+        source, used = None, None
         for path, _key in SOURCE_RECORD_PATHS:
             records, entry = step("sourceRecord", lambda path=path: get_source_records(client, path, instance["id"]),
                                   endpoint=path, instanceId=instance.get("id"))
@@ -244,12 +248,12 @@ def diagnose(hrid, full=False):
                 entry["record"] = _summary(picked)
                 # the tracker uses the first endpoint that gives it a record
                 if source is None:
-                    source = picked
+                    source, used = picked, path
                     entry["used"] = True
         report["status"] = "ok" if source is not None else "no_marc"
         if full:
             report["snapshot"] = {"hrid": hrid, "fetchedAt": datetime.now(timezone.utc).isoformat(),
-                                  "instance": instance, "sourceRecord": source}
+                                  "instance": instance, "sourceRecordEndpoint": used, "sourceRecord": source}
         return report
     finally:
         try:

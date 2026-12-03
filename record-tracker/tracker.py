@@ -98,6 +98,7 @@ def snapshot_meta(snapshot):
         "instanceVersion": instance.get("_version"),
         "instanceUpdatedDate": aware(instance_meta.get("updatedDate")),
         "srsId": source.get("recordId") or source.get("id"),
+        "srsEndpoint": snapshot.get("sourceRecordEndpoint"),
         # the data import job that wrote this version of the MARC
         "srsSnapshotId": source.get("snapshotId"),
         # only some FOLIO endpoints say which generation a source record is
@@ -320,12 +321,16 @@ class Tracker:
             else:
                 before = {"status": "error", "attempts": attempts, "message": message}
             self.sessions.update_one({"_id": session["_id"]}, {"$set": {"before": before}})
+            log(f"before eId={session['eId']} hrid={session['hrid']}: attempt {attempts} failed"
+                f"{', will retry' if before['status'] == 'pending' else ', gave up'}: {message}")
             return
         # a read that only got through after the record was posted may not be a "before" any more
         current = self.sessions.find_one({"_id": session["_id"]}, {"posts": 1}) or {}
         if current.get("posts"):
             before["fetchedAfterPost"] = True
         self.sessions.update_one({"_id": session["_id"]}, {"$set": {"before": before}})
+        log(f"before eId={session['eId']} hrid={session['hrid']}: {before['status']}"
+            + (" (read after the post)" if before.get("fetchedAfterPost") else ""))
 
     @staticmethod
     def _landed(session, post, meta):
@@ -383,6 +388,10 @@ class Tracker:
             {**update, "$set": {"followUp": new_state}})
         if not result.modified_count:
             self.sessions.update_one({"_id": session["_id"]}, update)
+        said = {"done": "FOLIO changed after the post", "not_landed": "FOLIO has not changed since the post",
+                "not_found": "not in FOLIO", "error": f"failed: {check.get('message')}"}[outcome]
+        log(f"follow-up eId={session['eId']} hrid={hrid} look {attempts} of {settings.FOLLOWUP_ATTEMPTS}: {said}"
+            + ("" if final else f", looking again in {settings.FOLLOWUP_MINUTES:g} min"))
 
     # ---- the workers ------------------------------------------------------------------------
     def _work(self):

@@ -147,11 +147,13 @@ def test_fetch(client):
     snapshot = folio.Folio().fetch(HRID)
     assert snapshot["instance"] == INSTANCE and snapshot["sourceRecord"] == RECORD and snapshot["fetchedAt"]
     assert [c[0] for c in client.calls] == ["/instance-storage/instances", STREAM]
+    assert snapshot["sourceRecordEndpoint"] == STREAM
 
 
 def test_fetch_falls_back_to_the_plain_endpoint(client):
     client.answers[STREAM] = HttpError(403, "no")
-    assert folio.Folio().fetch(HRID)["sourceRecord"] == RECORD
+    snapshot = folio.Folio().fetch(HRID)
+    assert snapshot["sourceRecord"] == RECORD and snapshot["sourceRecordEndpoint"] == PLAIN
 
 
 def test_fetch_not_found(client):

@@ -35,6 +35,26 @@ def jsonable(value):
     raise TypeError(type(value).__name__)
 
 
+def describe(path, body, result):
+    """One log line for an event or a post: what it was, which record, what the tracker did."""
+    status = result.get("status")
+    if path == "/event":
+        line = f"event {body.get('eventType')} eId={body.get('eId')}"
+        hrid = bf.hrid_from(body.get("instanceId"))
+        if hrid:
+            line += f" hrid={hrid}"
+        if status != "tracked":
+            return f"{line} -> {status}: {result.get('reason')}"
+        if "before" in result:
+            return f"{line} -> new session, before: {result['before']}"
+        return f"{line} -> noted" + (", follow-up now an hour from this click" if result.get("followUpMoved") else "")
+    line = f"publish eId={body.get('eId') if body.get('eId') is not None else body.get('eid')}"
+    if status != "tracked":
+        return f"{line} -> {status}: {result.get('reason')}"
+    return (f"{line} hrid={result.get('hrid')} -> post {result.get('post')} kept, "
+            f"marc: {'yes' if result.get('marc') else 'NO (conversion failed)'}, follow-up: {result.get('followUp')}")
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     tracker = None
@@ -122,11 +142,23 @@ class Handler(BaseHTTPRequestHandler):
             body = None
         if not isinstance(body, dict):
             return self.send_json(400, {"status": "bad_request", "messages": ["body must be a JSON object"]})
-        self.run(self.tracker.handle_event if path == "/event" else self.tracker.handle_publish, body)
+        handle = self.tracker.handle_event if path == "/event" else self.tracker.handle_publish
+
+        def handled():
+            result = handle(body)
+            log(describe(path, body, result))
+            return result
+        self.run(handled)
+
+    def log_request(self, code="-", size="-"):
+        # what an event or a post came to is logged in words (describe); the bare request line
+        # is only worth having when it went wrong
+        quiet = urlparse(self.path or "").path.rstrip("/") in ("/health", "/event", "/publish")
+        if not (quiet and str(getattr(code, "value", code)) == "200"):
+            super().log_request(code, size)
 
     def log_message(self, fmt, *args):
-        if "/health" not in (self.path or ""):
-            log(f"{self.address_string()} {fmt % args}")
+        log(f"{self.address_string()} {fmt % args}")
 
 
 class Server(ThreadingHTTPServer):
