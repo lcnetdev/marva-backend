@@ -1,0 +1,7 @@
+data
+tests
+.venv
+.pytest_cache
+__pycache__
+*.pyc
+README.md

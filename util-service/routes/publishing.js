@@ -15,6 +15,7 @@ const got = require('got').got;
 const { config, getMarkLogicConfig } = require('../config');
 const { validateBibframe } = require('../services/bfValidationService');
 const { requireAuth } = require('../middleware/jwtAuth');
+const recordTracker = require('../services/recordTrackerService');
 
 /**
  * Create publishing routes
@@ -130,6 +131,12 @@ function createPublishingRoutes(options) {
       let postStatus = { status: 'published' };
       if (postResponse.statusCode != 201 && postResponse.statusCode != 204) {
         postStatus = { status: 'error', server: url, message: postResponse.statusCode };
+      }
+
+      // a bib record that was accepted also goes to the record tracker, when there is one
+      // (production only: the tracker compares against production FOLIO)
+      if (postStatus.status === 'published' && req.body.hub !== true) {
+        recordTracker.notifyPublish({ eId: req.body.eid, rdfxml, username: req.user && req.user.username, region: 'production' });
       }
 
       let postLocation = null;

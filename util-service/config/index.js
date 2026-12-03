@@ -105,6 +105,13 @@ const config = {
     timeout: 90000 // ms; a lookup makes several OCLC and id.loc.gov calls
   },
 
+  // Record tracker (record-tracker container). Off unless a URL is given,
+  // e.g. RECORD_TRACKER_URL=http://record-tracker:8080
+  recordTracker: {
+    url: process.env.RECORD_TRACKER_URL || '',
+    timeout: 20000 // ms; a post is converted to MARC before the tracker answers
+  },
+
   // Cache settings
   cache: {
     worldcatTtl: 43200, // 12 hours in seconds

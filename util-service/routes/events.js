@@ -9,6 +9,7 @@
 const express = require('express');
 const { COLLECTIONS } = require('../db/collections');
 const { requireAuth } = require('../middleware/jwtAuth');
+const recordTracker = require('../services/recordTrackerService');
 
 /**
  * Hostname-to-region map for event tracking.
@@ -188,6 +189,11 @@ function createEventsRoutes(options) {
       }
 
       await db.collection(COLLECTIONS.EVENT_LOG).insertOne(doc);
+
+      // loads and "Open in LCAP" clicks also go to the record tracker, when there is one.
+      // The LCCN goes as it came in: the event log keeps it as a number, without its prefix.
+      recordTracker.notifyEvent({ eventType, eId: parsedEid, lccn, instanceId: parsedInstanceId, username, region });
+
       return res.status(201).json({ msg: 'Event logged' });
     } catch (err) {
       return res.status(500).json({ error: err.message });

@@ -20,3 +20,8 @@ util-service/TEST_PLAN.md
 util-service/deploy-info.json
 util-service/certs/*.cer
 util-service/certs/*.pem
+record-tracker/data/*
+!record-tracker/data/.gitkeep
+record-tracker/.venv/
+__pycache__/
+.pytest_cache/

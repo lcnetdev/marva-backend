@@ -1,0 +1,24 @@
+[project]
+name = "record-tracker"
+version = "0.1.0"
+description = "Keeps a record's MARC before Marva, as Marva posted it, and as FOLIO has it afterwards"
+requires-python = ">=3.11"
+dependencies = [
+    "folioclient>=1.0.5,<2",
+    "lxml>=6,<7",
+    "pymongo>=4.10,<5",
+    "python-dateutil>=2.9",
+]
+
+[dependency-groups]
+dev = [
+    "mongomock>=4.3",
+    "pytest>=8",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

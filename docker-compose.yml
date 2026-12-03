@@ -101,6 +101,40 @@ services:
       - CIP_LOOKUP_HTTP_TIMEOUT=${CIP_LOOKUP_HTTP_TIMEOUT:-20}
     restart: always
 
+  # Record tracker (a record's MARC in FOLIO before Marva, as Marva posted it, and in FOLIO an
+  # hour later). Specific to LC, so it is OFF by default: it only starts with its profile,
+  # and util only talks to it when RECORD_TRACKER_URL is set. To turn it on, in .env:
+  #   COMPOSE_PROFILES=record-tracker
+  #   RECORD_TRACKER_URL=http://record-tracker:8080
+  # Internal only, like cip-lookup: no auth of its own, not exposed on the host or through nginx.
+  record-tracker:
+    profiles: ["record-tracker"]
+    build:
+      context: ./record-tracker
+      dockerfile: Dockerfile
+    container_name: 'record-tracker'
+    volumes:
+      # the gzipped records, one directory per session under YYYY/MM/DD
+      - ${RECORD_TRACKER_DATA_DIR:-./record-tracker/data}:/data
+      # the same bibframe2marc stylesheets util's MARC preview uses; the highest version is used
+      - ./util-service/lib/bibframe2marc:/opt/bibframe2marc:ro
+    environment:
+      - MONGO_URI=${MONGO_URI:-mongodb://mongo:27017/}
+      - MONGO_DB=${MONGO_DB:-bfe2}
+      # production FOLIO only, read only
+      - FOLIO_PRODUCTION_URL=${FOLIO_PRODUCTION_URL:-}
+      - FOLIO_PRODUCTION_TENANT=${FOLIO_PRODUCTION_TENANT:-}
+      - FOLIO_PRODUCTION_USERNAME=${FOLIO_PRODUCTION_USERNAME:-}
+      - FOLIO_PRODUCTION_PASSWORD=${FOLIO_PRODUCTION_PASSWORD:-}
+      - RECORD_TRACKER_FOLLOWUP_MINUTES=${RECORD_TRACKER_FOLLOWUP_MINUTES:-60}
+      - RECORD_TRACKER_FOLLOWUP_ATTEMPTS=${RECORD_TRACKER_FOLLOWUP_ATTEMPTS:-3}
+      - RECORD_TRACKER_SAMPLE_PERCENT=${RECORD_TRACKER_SAMPLE_PERCENT:-100}
+      - RECORD_TRACKER_FOLIO_TIMEOUT=${RECORD_TRACKER_FOLIO_TIMEOUT:-30}
+    depends_on:
+      database:
+        condition: service_healthy
+    restart: always
+
   reverse:
     container_name: reverse
     hostname: reverse
