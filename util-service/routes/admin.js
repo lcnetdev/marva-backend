@@ -13,7 +13,7 @@ const express = require('express');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { hasDeployAuth, hasStatsAuth } = require('../config');
+const { hasDeployAuth, hasStatsAuth, config: appConfig } = require('../config');
 
 const DEPLOY_LOG_MAX_LINES = 5000;
 
@@ -81,7 +81,8 @@ function createAdminRoutes(options) {
       editorVersionStage: getEditorVersionStage(),
       editorVersion: getEditorVersion(),
       config: config,
-      deployInfo: readDeployInfo()
+      deployInfo: readDeployInfo(),
+      recordTrackerEnabled: !!appConfig.recordTracker.url
     });
   });
 

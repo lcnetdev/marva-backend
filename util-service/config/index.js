@@ -109,7 +109,8 @@ const config = {
   // e.g. RECORD_TRACKER_URL=http://record-tracker:8080
   recordTracker: {
     url: process.env.RECORD_TRACKER_URL || '',
-    timeout: 20000 // ms; a post is converted to MARC before the tracker answers
+    timeout: 20000, // ms; a post is converted to MARC before the tracker answers
+    reportTimeout: 120000 // ms; a report over a long range of dates
   },
 
   // Cache settings

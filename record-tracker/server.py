@@ -5,6 +5,10 @@
     POST /publish   JSON {"eId", "rdfxml", "username"?, "region"?}   a record that was just posted
     GET  /sessions  [?eId=…][&hrid=…][&limit=20]                      the latest sessions
     GET  /folio/test?hrid=…[&full=true]   try the FOLIO connection with one record; stores nothing
+    GET  /report    [?from=…&to=…|last=7d][&version=…][&folioVersion=…][&tag=…][&format=text]
+                    what changed in FOLIO after Marva, added up over the posts of those dates
+    GET  /report/session?eId=…[&format=text]   the same for one session, field by field
+    GET  /report/record?eId=…                  a session's three records side by side
     GET  /health
 """
 import json
@@ -21,10 +25,11 @@ from pymongo import MongoClient
 import bf
 import settings
 import folio
+import report as reports
 from folio import Folio
 from tracker import Tracker, log, parse_eid
 
-USAGE = "use POST /event, POST /publish, GET /sessions, GET /folio/test?hrid= or GET /health"
+USAGE = "use POST /event, POST /publish, GET /sessions, GET /report, GET /folio/test?hrid= or GET /health"
 
 
 def jsonable(value):
@@ -68,9 +73,20 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_text(self, status, text):
+        data = text.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def run(self, fn, *args):
         try:
-            self.send_json(200, fn(*args))
+            result = fn(*args)
+            if isinstance(result, str):
+                return self.send_text(200, result)
+            self.send_json(200, result)
         except ValueError as e:
             self.send_json(400, {"status": "bad_request", "messages": [str(e)]})
         except Exception:
@@ -113,7 +129,46 @@ class Handler(BaseHTTPRequestHandler):
                 parse_eid(params.get("eId")), params.get("hrid"), limit)})
         if path == "/folio/test":
             return self.folio_test(params)
+        if path == "/report":
+            return self.run(self.report, params)
+        if path == "/report/session":
+            return self.run(self.report_session, params)
+        if path == "/report/record":
+            return self.run(self.report_record, params)
         self.send_json(404, {"status": "not_found", "messages": [USAGE]})
+
+    def report(self, params):
+        """what changed in FOLIO after Marva over a range of dates (report.py)"""
+        def number(name, default):
+            try:
+                return max(0, int(params.get(name, default)))
+            except ValueError:
+                raise ValueError(f"{name} must be a number")
+        text = params.get("format") == "text"
+        start, end = reports.window(params.get("from"), params.get("to"), params.get("last"))
+        result = reports.build(
+            reports.mongo_sessions(self.tracker.sessions, start, end), self.tracker.data_dir, start, end,
+            version=params.get("version"), folio_version=params.get("folioVersion"), tag=params.get("tag"),
+            examples=number("examples", 0 if text else 3), top=number("top", 40 if text else 0) or None)
+        return reports.render(result) if text else result
+
+    def report_session(self, params):
+        eid = parse_eid(params.get("eId"))
+        if eid is None:
+            raise ValueError("give eId, e.g. /report/session?eId=e1796265815132")
+        found = [reports.session_report(s, self.tracker.data_dir)
+                 for s in self.tracker.sessions.find({"eId": eid}, sort=[("createdAt", 1)])]
+        if params.get("format") == "text":
+            return "\n".join(reports.render_session(r) for r in found) or f"no session with eId {eid}\n"
+        return {"status": "ok", "sessions": found}
+
+    def report_record(self, params):
+        """a session's three records side by side: before Marva, the conversion, FOLIO afterwards"""
+        eid = parse_eid(params.get("eId"))
+        if eid is None:
+            raise ValueError("give eId, e.g. /report/record?eId=e1796265815132")
+        return {"status": "ok", "sessions": [reports.side_by_side(s, self.tracker.data_dir)
+                                             for s in self.tracker.sessions.find({"eId": eid}, sort=[("createdAt", 1)])]}
 
     def folio_test(self, params):
         hrid = bf.hrid_from(params.get("hrid"))

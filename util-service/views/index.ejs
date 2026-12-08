@@ -671,6 +671,14 @@
 		})();
 		</script>
 
+		<h2>Record Tracker</h2>
+		<p style="color:#888; font-size:0.85em;">What catalogers change in FOLIO after they post from Marva, by field, for any range of dates
+			<% if (typeof recordTrackerEnabled === 'undefined' || !recordTrackerEnabled) { %>
+			&nbsp;&mdash;&nbsp;not turned on for this server (<code>RECORD_TRACKER_URL</code> is not set)
+			<% } %>
+		</p>
+		<div><a href="./record-tracker">Open the Record Tracker report</a></div>
+
 		<h2>Recent Events <span id="recent-events-count" style="font-weight:normal; font-size:0.8em; color:#666;"></span></h2>
 		<p style="color:#888; font-size:0.85em;">Most recent 500 events from the event log
 			&nbsp;&mdash;&nbsp;Region:

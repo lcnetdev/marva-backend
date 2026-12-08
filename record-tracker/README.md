@@ -8,7 +8,8 @@ Keeps three versions of a bib record so they can be compared later:
    and anyone fixed something by hand.
 
 The point is to see which fields get changed where, and so what the BIBFRAME → MARC conversion
-misses or gets wrong. This service only gathers the records; nothing compares them yet.
+misses or gets wrong. The service gathers the records, and `report.py` adds up what changed in
+FOLIO after Marva over any range of dates (see "What changed" below).
 
 It is specific to LC (production FOLIO, LCAP) and **off by default**.
 
@@ -119,6 +120,87 @@ One document per session in Mongo (`bfe2.recordTracker`):
 So "how often is a record touched in FOLIO after Marva" can already be counted from
 `checks`, before any field-level comparison exists.
 
+## What changed: the report
+
+For every post whose record FOLIO was read back for, the MARC the conversion made of the post
+is compared with the MARC FOLIO holds afterwards, field by field. The differences are put in
+groups (category, tag, kind of change) and counted over the posts of a range of dates.
+
+**In the dashboard.** With the tracker on, util's dashboard (`/marva/util/`, the deploy login)
+has a "Record Tracker" link to `/marva/util/record-tracker`: choose the dates (the last 24
+hours, 7 or 30 days, or two days of your own), the conversion version, FOLIO's 884, a tag, and
+"Generate report". Each group opens to its examples, and the same report can be downloaded as
+JSON or opened as text. An eId in an example, or one typed under "One record", shows that
+session's three records side by side, field against field: FOLIO before Marva, Marva's post as
+the conversion made it, and FOLIO afterwards. What Marva changed is marked blue, what changed
+after Marva amber, the pipeline's differences grey; the rows can be cut down to the fields
+that differ, or to the ones changed after Marva. Whatever was kept is shown, also for a
+session that could not be compared.
+The page reads through util (`/marva/util/record-tracker/report`, `/session` and `/record`, same login):
+the tracker itself stays off the network. The code is `util-service/routes/recordTracker.js`
+and `util-service/views/record-tracker.ejs`.
+
+**From the command line:**
+
+```
+docker exec record-tracker python report.py --last 7d
+docker exec record-tracker python report.py --from 2026-12-03 --to 2026-12-05
+docker exec record-tracker python report.py --last 1m --version 3.3.0
+docker exec record-tracker python report.py --last 1m --tag 300 --examples 5
+docker exec record-tracker python report.py --session e1796265815132
+```
+
+| Option | |
+| :-- | :-- |
+| `--from`, `--to` | days (`2026-12-03`, UTC, the last one included) or a date and time (`2026-12-03T14:00:00Z`) |
+| `--last` | `24h`, `7d`, `4w`, `1m` (30 days) back from now; with no dates at all, the last 7 days |
+| `--version` | only posts the tracker converted with this stylesheet version (`posts[].bf2marc`) |
+| `--folio-version` | only records whose FOLIO 884 `$a` contains this, e.g. `v3.3-dev`: what production converted with |
+| `--tag` | only this tag's groups (`300`, `LDR`) |
+| `--examples` | examples per group, spread evenly over the range |
+| `--top` | groups shown per category (40; `0` for all) |
+| `--json` | the whole report as JSON |
+| `--session` | every difference of one session, by `eId` |
+| `--export DIR` | read a copy instead of the server: `DIR/recordTracker.jsonl` (mongoexport) and `DIR/data` |
+
+It is rules, nothing else: no sampling and nothing stored, so the same range and options give
+the same report, and it can be run again over old dates whenever the rules change
+(`rulesVersion` in the report says which rules made it). A month of posts takes seconds.
+
+**Which records are compared.** A post is compared when the follow-up kept a FOLIO record
+for it and that record carries the post: production stamps the record with the time it was
+converted (`985 $e BIBFRAME $d …`), and that has to be within three minutes of the post.
+The rest are counted with the reason (FOLIO not read yet, still holding an earlier
+conversion, no stamp at all, the post could not be converted, …).
+
+**Categories.** Each difference is one of:
+
+| | |
+| :-- | :-- |
+| `bibliographic` | what a cataloger changed after Marva; the reason for all of this |
+| `workflow` | LC's local 9XX fields (906, 955, 925, …), filled in when the record is imported |
+| `pipeline` | not a person: fields written on load (005, 884, 999, the 985 stamp), and places where production's conversion gives something else than the tracker's (it looks authorities and labels up; libxslt here does not). `PIPELINE_RULES` in `compare.py`, each with its reason |
+
+A record is then `same` (pipeline differences only), `workflow`, `form` (only punctuation,
+indicators or Leader/18 changed) or `content`.
+
+**Kinds of change**: `removed` (in the conversion, not in FOLIO), `added`, `text`,
+`subfield added`, `subfield removed`, `subfield order`, `punctuation`, `indicators`,
+`identifiers` (only `$0 $1 $2 $4`), `linking` (only `$6 $7`), `value` (control fields, and the
+leader as `LDR`). Spaces and Unicode forms are evened out first, as the conversion and FOLIO
+differ in both.
+
+**Each group** has: `sessions` (records with the difference), `of` and `share` (against the
+compared records that have the tag at all), `users`, `fields`, `asBefore`, the most common
+`details` (which subfields, which 008 positions, `$b ibc → cbc`, …) and `examples`.
+`asBefore` uses the "before": for a removed field it counts the sessions where the field was
+in FOLIO before Marva; otherwise the sessions where FOLIO's value is the one it had before
+Marva, so Marva's version of the field did not stay.
+
+Whether something is the pipeline or a person is a judgement written down as a rule. A group
+that is not in `PIPELINE_RULES` but shows up on nearly every record with the tag, from many
+catalogers, is probably one more for that list.
+
 ## Endpoints
 
 | | |
@@ -127,6 +209,9 @@ So "how often is a record touched in FOLIO after Marva" can already be counted f
 | `POST /publish` | JSON `{"eId", "rdfxml", "username"?, "region"?}` |
 | `GET /sessions` | the latest sessions; `?eId=`, `?hrid=`, `?limit=` (20, at most 200) |
 | `GET /folio/test` | `?hrid=` (and `&full=true`): tries the FOLIO connection with one record, see above |
+| `GET /report` | the report as JSON: `?from=&to=` or `?last=`, `&version=`, `&folioVersion=`, `&tag=`, `&examples=`, `&top=`; `&format=text` for the table |
+| `GET /report/session` | `?eId=`: every difference of one session (`&format=text`) |
+| `GET /report/record` | `?eId=`: one session's three records side by side (before Marva, the conversion, FOLIO afterwards), a row per field with how it changed in Marva and after |
 | `GET /health` | settings, whether Mongo, FOLIO credentials, the stylesheet and the data directory are there, and counts |
 
 ## Configuration
@@ -151,8 +236,7 @@ cd util-service && npx jest __tests__/integration/recordTracker.test.js
 
 ## Not there yet
 
-- **Comparing the records.** The MARC comes in two forms (MARCXML from the conversion,
-  MARC-in-JSON from FOLIO); pymarc reads both.
+- **The MARC production makes of a post.** The tracker compares FOLIO with its own conversion
+  of the post, which is not quite production's (see `pipeline` above). Keeping production's
+  MARC at post time would tell the two apart exactly instead of by rule.
 - **Clearing out old files.** Everything is kept. A session is about 10 KB on disk.
-- **A whole session against production.** The FOLIO reads work there (the connection test
-  above); a load, post and follow-up of a real record has only been run against a stand-in.

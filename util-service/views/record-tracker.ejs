@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<title>Record Tracker report</title>
+		<style>
+			body{
+				padding: 1em;
+				font-family: sans-serif;
+			}
+			.note{ color:#666; font-size:0.9em; max-width:70em; }
+			.panel{
+				padding: 1em;
+				background-color: whitesmoke;
+				border: solid 1px lightgray;
+			}
+			.panel label{ margin-right:1.2em; white-space:nowrap; display:inline-block; margin-bottom:0.6em; }
+			.panel input, .panel select{ font-size:0.95em; padding:3px 6px; }
+			.panel button{ font-size:0.95em; padding:4px 12px; }
+			.panel a{ margin-left:1em; font-size:0.9em; }
+			#rt-status{ margin:1em 0; color:#666; }
+			#rt-status.error{ color:#b00020; }
+			table.rt{ border-collapse:collapse; width:100%; margin-bottom:0.5em; }
+			table.rt th, table.rt td{ border:1px solid #bbb; padding:5px 8px; text-align:left; vertical-align:top; }
+			table.rt th{ background:#f0f0f0; font-size:0.9em; }
+			table.rt td.num, table.rt th.num{ text-align:right; white-space:nowrap; }
+			table.rt tr.group.has-examples{ cursor:pointer; }
+			table.rt tr.group.has-examples:hover{ background:#f6f9ff; }
+			table.rt tr.examples td{ background:#fafafa; }
+			table.rt.narrow{ width:auto; min-width:34em; }
+			.common{ font-size:0.88em; color:#333; }
+			.marc{ font-family: ui-monospace, Menlo, monospace; font-size:0.82em; white-space:pre-wrap; word-break:break-word; }
+			.example{ margin:0.3em 0 0.8em 0; }
+			.example .who{ font-size:0.85em; color:#666; }
+			.example .side{ display:inline-block; width:6.5em; color:#666; font-family:sans-serif; font-size:0.95em; }
+			.toggle{ color:#666; font-size:0.8em; display:inline-block; width:1.2em; }
+			.link{ color:#0366d6; text-decoration:underline; cursor:pointer; background:none; border:none; padding:0; font:inherit; }
+			.cat-bibliographic{ }
+			.cat-workflow{ color:#555; }
+			.cat-pipeline{ color:#888; }
+			table.sbs{ table-layout:fixed; }
+			table.sbs th .sub{ font-weight:normal; color:#666; font-size:0.9em; }
+			table.sbs td.tag{ white-space:nowrap; color:#333; }
+			table.sbs td.marc{ white-space:pre-wrap; }
+			.m-new{ background:#dbeafe; }
+			.m-gone{ text-decoration:line-through; text-decoration-color:#1d4ed8; color:#1e3a8a; }
+			.f-new{ background:#fde68a; }
+			.f-gone{ text-decoration:line-through; text-decoration-color:#b91c1c; color:#7f1d1d; }
+			tr.cat-pipeline .f-new{ background:#e5e7eb; }
+			tr.cat-pipeline .f-gone{ text-decoration-color:#888; color:#666; }
+			.chip{ display:inline-block; padding:0 0.4em; border-radius:3px; font-size:0.85em; }
+			.sbs-controls select{ font-size:0.95em; }
+			.sbs-controls a{ font-size:0.9em; margin-left:0.6em; }
+			h3{ margin-top:1.6em; }
+			h3 small{ font-weight:normal; color:#666; font-size:0.75em; }
+			details.legend{ margin-top:2em; color:#444; font-size:0.9em; max-width:70em; }
+			details.legend dt{ font-weight:bold; margin-top:0.5em; }
+			details.legend dd{ margin-left:1.2em; }
+		</style>
+	</head>
+
+	<body>
+
+		<h2>Record Tracker: what changed in FOLIO after Marva</h2>
+		<p class="note">
+			For each post, the MARC that the conversion made of the BIBFRAME is compared with the MARC FOLIO holds an hour later.
+			The differences are grouped by field and kind of change. Rules only: the same dates and options always give the same report.
+			<a id="rt-back" href="./">Back to the dashboard</a>
+		</p>
+
+		<% if (!enabled) { %>
+			<p class="panel">The record tracker is not turned on for this server (<code>RECORD_TRACKER_URL</code> is not set).</p>
+		<% } else { %>
+
+		<form id="rt-form" class="panel" autocomplete="off">
+			<div>
+				<label>Posts from
+					<select id="rt-range">
+						<option value="24h">the last 24 hours</option>
+						<option value="7d" selected>the last 7 days</option>
+						<option value="30d">the last 30 days</option>
+						<option value="dates">these dates&hellip;</option>
+					</select>
+				</label>
+				<span id="rt-dates" style="display:none;">
+					<label>From <input id="rt-from" type="date"></label>
+					<label>To <input id="rt-to" type="date"> <span class="note">(UTC days, the last one included)</span></label>
+				</span>
+			</div>
+			<div>
+				<label title="The bibframe2marc stylesheet the tracker converted the post with">Conversion version
+					<input id="rt-version" type="text" list="rt-version-list" placeholder="all" size="8">
+					<datalist id="rt-version-list"></datalist>
+				</label>
+				<label title="What FOLIO's record says it was converted with (884 $a), e.g. v3.3-dev">FOLIO 884 contains
+					<input id="rt-folio-version" type="text" list="rt-folio-version-list" placeholder="all" size="14">
+					<datalist id="rt-folio-version-list"></datalist>
+				</label>
+				<label title="Only this field, e.g. 300 or LDR">Tag
+					<input id="rt-tag" type="text" placeholder="all" size="5" maxlength="3">
+				</label>
+				<label title="Example records per group">Examples per group
+					<input id="rt-examples" type="number" min="0" max="50" value="3" style="width:4em;">
+				</label>
+			</div>
+			<div>
+				<button id="rt-go" type="submit">Generate report</button>
+				<a id="rt-json" href="#" target="_blank" rel="noopener">Download JSON</a>
+				<a id="rt-text" href="#" target="_blank" rel="noopener">Open as text</a>
+			</div>
+		</form>
+
+		<div id="rt-status"></div>
+		<div id="rt-report"></div>
+
+		<h3>One record <small>FOLIO before Marva, Marva's post, FOLIO afterwards, field against field</small></h3>
+		<form id="rt-session-form" class="panel" autocomplete="off">
+			<label>Session eId <input id="rt-eid" type="text" placeholder="e1796302287421" size="18"></label>
+			<button type="submit">Show side by side</button>
+			<span class="note">An eId in an example above does the same.</span>
+		</form>
+		<div id="rt-session"></div>
+
+		<details class="legend">
+			<summary style="cursor:pointer;">What the columns and words mean</summary>
+			<dl>
+				<dt>Compared</dt>
+				<dd>A post is compared when FOLIO was read back for it and FOLIO's record carries that post: its 985 conversion stamp is within three minutes of the post. The rest are listed with the reason.</dd>
+				<dt>Bibliographic / Workflow / Pipeline</dt>
+				<dd>Bibliographic: what a cataloger changed after Marva. Workflow: LC's local 9XX fields (906, 955, &hellip;), filled in at import. Pipeline: not a person: fields written on load, and places where production's conversion gives something else than the tracker's.</dd>
+				<dt>Records</dt><dd>Compared records that have the difference.</dd>
+				<dt>Of tag</dt><dd>Their share of the compared records that have that tag at all, in the conversion or in FOLIO afterwards.
+					<br><em>Example:</em> <code>300 punctuation, Records 91, Of tag 4%</code> means that of all the compared records with a 300, 4% had its punctuation changed after the post. Hover over the percentage for the two numbers (91 of 2,207). A high share on a rare tag (<code>588 text, 48 records, 77%</code>) says nearly every record with that field gets the edit.</dd>
+				<dt>As before</dt>
+				<dd>A count: of the records in the group, how many have FOLIO's field afterwards exactly as FOLIO had it before the record was loaded into Marva.
+					<br><em>Example:</em> <code>300 punctuation, Records 91, As before 60</code> means 91 records had the punctuation of their 300 changed after the post, and in 60 of them the 300 now in FOLIO is identical to the 300 FOLIO had before Marva: the conversion dropped the punctuation and FOLIO ended up where it started. It is the strongest sign that the conversion lost something.
+					<br>For a <em>removed</em> field it counts the records where that field was already in FOLIO before Marva. <code>263 removed, Records 45, As before 44</code>: the 263 was there before Marva, the conversion kept it, and it was gone afterwards.
+					<br>Only records that were loaded from FOLIO can count. A new record (copy cataloging, or made from scratch) has no "before", so a low number can mean "not put back" or just "mostly new records".</dd>
+				<dt>One record, side by side</dt>
+				<dd>Each row is one field: as FOLIO had it when the record was loaded into Marva, as the conversion made it from the post, and as FOLIO has it an hour after the post. A field is marked against the column on its left (what is new) and struck through against the column on its right (what does not stay). Blue is Marva's doing, amber is what happened after Marva, grey is the pipeline's. A record that was not loaded from FOLIO has no first column.</dd>
+				<dt>Kinds of change</dt>
+				<dd>removed (in the conversion, not in FOLIO), added, text, subfield added, subfield removed, subfield order, punctuation, indicators, identifiers (only $0 $1 $2 $4), linking (only $6 $7), value (control fields and the leader). # is a blank.</dd>
+			</dl>
+		</details>
+
+		<script>
+			(function () {
+				var base = location.pathname.replace(/record-tracker\/?$/, '');
+				var api = base + 'record-tracker/';
+				document.getElementById('rt-back').href = base;
+
+				var SHOWN = 40;      // groups per category before "show all"
+				var KINDS = [['same', 'Same as the conversion'], ['workflow', 'Only workflow fields changed'],
+					['form', 'Only punctuation, indicators or Leader/18 changed'], ['content', 'Bibliographic content changed']];
+				var CATEGORIES = [
+					['bibliographic', 'Bibliographic', 'changed by a cataloger after Marva'],
+					['workflow', 'Workflow', 'local 9XX fields, filled in at import'],
+					['pipeline', 'Pipeline', 'not a person: loading, or production\'s conversion']];
+				var current = null;  // the report on the page
+				var showAll = {};
+
+				function $(id) { return document.getElementById(id); }
+
+				// every piece of text goes in as text: MARC fields can hold anything
+				function el(tag, attrs, children) {
+					var node = document.createElement(tag);
+					Object.keys(attrs || {}).forEach(function (k) {
+						if (k === 'text') node.textContent = attrs[k];
+						else if (k === 'class') node.className = attrs[k];
+						else if (k === 'on') Object.keys(attrs.on).forEach(function (e) { node.addEventListener(e, attrs.on[e]); });
+						else node.setAttribute(k, attrs[k]);
+					});
+					(children || []).forEach(function (c) { if (c) node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+					return node;
+				}
+				function n(value) { return Number(value || 0).toLocaleString(); }
+				function pct(part, whole) { return whole ? Math.round(100 * part / whole) + '%' : '-'; }
+				function when(iso) { return (iso || '').slice(0, 16).replace('T', ' '); }
+
+				function status(text, isError) {
+					$('rt-status').textContent = text || '';
+					$('rt-status').className = isError ? 'error' : '';
+				}
+
+				function params(forFile) {
+					var p = new URLSearchParams();
+					var range = $('rt-range').value;
+					if (range === 'dates') {
+						if ($('rt-from').value) p.set('from', $('rt-from').value);
+						if ($('rt-to').value) p.set('to', $('rt-to').value);
+						if (!$('rt-from').value && !$('rt-to').value) p.set('last', '7d');
+					} else {
+						p.set('last', range);
+					}
+					[['version', 'rt-version'], ['folioVersion', 'rt-folio-version'], ['tag', 'rt-tag']].forEach(function (pair) {
+						var value = $(pair[1]).value.trim();
+						if (value) p.set(pair[0], pair[0] === 'tag' ? value.toUpperCase() : value);
+					});
+					p.set('examples', String(Math.max(0, parseInt($('rt-examples').value, 10) || 0)));
+					p.set('top', '0');
+					if (forFile === 'text') p.set('format', 'text');
+					return p;
+				}
+
+				function get(path) {
+					return fetch(api + path, { credentials: 'same-origin' }).then(function (r) {
+						return r.text().then(function (body) {
+							var data = null;
+							try { data = JSON.parse(body); } catch (e) { /* not JSON */ }
+							if (!r.ok) throw new Error((data && data.messages && data.messages.join(' ')) || body.slice(0, 300) || r.statusText);
+							return data;
+						});
+					});
+				}
+
+				// ---- the report ----
+				function generate() {
+					var p = params();
+					$('rt-json').href = api + 'report?' + p.toString();
+					$('rt-text').href = api + 'report?' + params('text').toString();
+					$('rt-go').disabled = true;
+					$('rt-report').textContent = '';   // never leave another range's report under a new answer
+					current = null;
+					status('Working…');
+					get('report?' + p.toString()).then(function (report) {
+						current = report;
+						showAll = {};
+						status('');
+						remember('rt-version-list', Object.keys(report.versions.inRange || {}).filter(known));
+						remember('rt-folio-version-list', Object.keys(report.versions.folio || {}).filter(known));
+						render();
+					}).catch(function (err) {
+						status('Could not make the report: ' + err.message, true);
+					}).then(function () { $('rt-go').disabled = false; });
+				}
+
+				function remember(listId, values) {
+					var list = $(listId);
+					var have = Array.prototype.map.call(list.options, function (o) { return o.value; });
+					values.forEach(function (v) { if (have.indexOf(v) < 0) list.appendChild(el('option', { value: v })); });
+				}
+
+				function render() {
+					var r = current, out = $('rt-report');
+					out.textContent = '';
+					var s = r.sessions;
+					var filters = Object.keys(r.filters).filter(function (k) { return r.filters[k]; })
+						.map(function (k) { return k + ' ' + r.filters[k]; });
+
+					out.appendChild(el('h3', { text: 'Posts from ' + when(r.from) + ' to ' + when(r.to) + ' UTC' }));
+					out.appendChild(el('p', { class: 'note', text:
+						(filters.length ? 'Only: ' + filters.join(', ') + '. ' : '') + 'Rules version ' + r.rulesVersion + '.' }));
+
+					var counts = el('table', { class: 'rt narrow' });
+					function row(label, value, note) {
+						counts.appendChild(el('tr', {}, [el('td', { text: label }), el('td', { class: 'num', text: value }), el('td', { class: 'common', text: note || '' })]));
+					}
+					row('Posted sessions', n(s.posted));
+					if (s.otherVersion) row('Another conversion version', n(s.otherVersion), 'left out by the version filter; in the range: ' + versions(r.versions.inRange));
+					row('Compared', n(s.compared), 'by ' + n(r.catalogers) + ' catalogers');
+					Object.keys(s.notCompared).forEach(function (reason) { row('Not compared', n(s.notCompared[reason]), reason); });
+					row('Conversion, tracker’s stylesheet', '', versions(r.versions.tracker));
+					row('Conversion, FOLIO 884', '', versions(r.versions.folio));
+					out.appendChild(counts);
+
+					out.appendChild(el('h3', { text: 'FOLIO’s record against the conversion' }));
+					var kinds = el('table', { class: 'rt narrow' }, [el('tr', {}, [el('th', { text: 'Record' }), el('th', { class: 'num', text: 'Records' }), el('th', { class: 'num', text: 'Share' })])]);
+					KINDS.forEach(function (k) {
+						kinds.appendChild(el('tr', {}, [el('td', { text: k[1] }), el('td', { class: 'num', text: n(r.records[k[0]]) }), el('td', { class: 'num', text: pct(r.records[k[0]], s.compared) })]));
+					});
+					out.appendChild(kinds);
+
+					CATEGORIES.forEach(function (c) { groups(out, r, c); });
+				}
+
+				// a post that could not be converted, or a FOLIO record without an 884, has no version
+				function known(version) { return version !== 'None' && version !== 'null' && version !== ''; }
+				function versions(counts) {
+					var keys = Object.keys(counts || {});
+					return keys.length ? keys.map(function (k) { return (known(k) ? k : 'none') + ' (' + n(counts[k]) + ')'; }).join(', ') : '-';
+				}
+
+				function groups(out, r, category) {
+					var all = r.groups.filter(function (g) { return g.category === category[0]; });
+					if (!all.length) return;
+					var shown = showAll[category[0]] ? all : all.slice(0, SHOWN);
+					out.appendChild(el('h3', {}, [category[1] + ' ', el('small', { text: category[2] + ' — ' + n(all.length) + ' groups' })]));
+					var table = el('table', { class: 'rt cat-' + category[0] });
+					table.appendChild(el('tr', {}, [
+						el('th', { text: 'Tag' }), el('th', { text: 'Change' }), el('th', { class: 'num', text: 'Records' }),
+						el('th', { class: 'num', text: 'Of tag', title: 'Share of the compared records that have this tag' }),
+						el('th', { class: 'num', text: 'Catalogers' }),
+						el('th', { class: 'num', text: 'As before', title: 'Removed: the field was in FOLIO before Marva. Otherwise: FOLIO’s value is the one it had before Marva.' }),
+						el('th', { text: category[0] === 'pipeline' ? 'Why' : 'Most common' })]));
+					shown.forEach(function (g) {
+						var common = g.reason || g.details.slice(0, 5).map(function (d) { return d.detail + ' (' + n(d.fields) + ')'; }).join(', ');
+						var has = g.examples && g.examples.length;
+						var toggle = el('span', { class: 'toggle', text: has ? '▶' : '' });
+						var examples = null;
+						var tr = el('tr', { class: 'group' + (has ? ' has-examples' : '') }, [
+							el('td', {}, [toggle, g.tag || '(none)']), el('td', { text: g.change }),
+							el('td', { class: 'num', text: n(g.sessions) }),
+							el('td', { class: 'num', text: g.share === null ? '-' : Math.round(g.share * 100) + '%', title: n(g.sessions) + ' of ' + n(g.of) }),
+							el('td', { class: 'num', text: n(g.users) }), el('td', { class: 'num', text: g.asBefore ? n(g.asBefore) : '' }),
+							el('td', { class: 'common', text: common })]);
+						table.appendChild(tr);
+						if (!has) return;
+						tr.addEventListener('click', function () {
+							if (!examples) {
+								examples = el('tr', { class: 'examples' }, [el('td', { colspan: '7' }, g.examples.map(example))]);
+								tr.parentNode.insertBefore(examples, tr.nextSibling);
+								toggle.textContent = '▼';
+							} else {
+								var hidden = examples.style.display === 'none';
+								examples.style.display = hidden ? '' : 'none';
+								toggle.textContent = hidden ? '▼' : '▶';
+							}
+						});
+					});
+					out.appendChild(table);
+					if (all.length > shown.length) {
+						out.appendChild(el('button', { class: 'link', type: 'button', text: 'Show all ' + n(all.length) + ' groups',
+							on: { click: function () { showAll[category[0]] = true; render(); } } }));
+					}
+				}
+
+				function example(e) {
+					return el('div', { class: 'example' }, [
+						el('div', { class: 'who' }, [
+							el('button', { class: 'link', type: 'button', text: 'e' + e.eId, on: { click: function (evt) { evt.stopPropagation(); session('e' + e.eId); } } }),
+							'  ' + (e.hrid || '') + '  ' + when(e.postedAt)]),
+						e.post ? el('div', { class: 'marc' }, [el('span', { class: 'side', text: 'conversion' }), e.post]) : null,
+						e.folio ? el('div', { class: 'marc' }, [el('span', { class: 'side', text: 'FOLIO' }), e.folio]) : null]);
+				}
+
+				// ---- one session: its three records side by side ----
+				var FIXED = { LDR: true, '005': true, '006': true, '007': true, '008': true };   // compared position by position
+				var SIDES = [['before', 'FOLIO before Marva'], ['post', 'Marva’s post, converted'], ['folio', 'FOLIO afterwards']];
+				var views = [];      // what is on the page, to draw again when the choice of rows changes
+
+				// which tokens of a are also in b, in order (longest common subsequence) -> [true | false] per token of a
+				function kept(a, b) {
+					var i, j, table = [];
+					for (i = 0; i <= a.length; i++) { table.push(new Array(b.length + 1).fill(0)); }
+					for (i = a.length - 1; i >= 0; i--) {
+						for (j = b.length - 1; j >= 0; j--) {
+							table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
+						}
+					}
+					var out = new Array(a.length).fill(false);
+					i = 0; j = 0;
+					while (i < a.length && j < b.length) {
+						if (a[i] === b[j]) { out[i] = true; i++; j++; }
+						else if (table[i + 1][j] >= table[i][j + 1]) i++;
+						else j++;
+					}
+					return out;
+				}
+
+				// the pieces of a field, and for each whether it is in the other field too
+				function pieces(tag, text, other, positions) {
+					if (FIXED[tag]) {
+						return text.split('').map(function (ch, i) {
+							var counts = tag !== 'LDR' || positions.indexOf(i) >= 0;
+							return { text: ch, same: !counts || other.charAt(i) === ch };
+						});
+					}
+					var a = text.split(' '), b = other.split(' '), same = kept(a, b);
+					return a.map(function (token, i) { return { text: token + (i < a.length - 1 ? ' ' : ''), same: same[i] }; });
+				}
+
+				// one cell: the field, marked against the field on its left (what is new) and on its right (what goes)
+				function cell(row, side, positions) {
+					var text = row[side];
+					var td = el('td', { class: 'marc' });
+					if (text === null) return td;
+					var body = text.indexOf(row.tag + ' ') === 0 ? text.slice(row.tag.length + 1) : text;
+					function strip(other) { return other === null || other === undefined ? null : (other.indexOf(row.tag + ' ') === 0 ? other.slice(row.tag.length + 1) : other); }
+					var left = side === 'post' ? strip(row.before) : side === 'folio' ? strip(row.post) : null;
+					var right = side === 'before' ? strip(row.post) : side === 'post' ? strip(row.folio) : null;
+					var isNew = side === 'post' ? row.marva : side === 'folio' ? row.after : null;      // against the left
+					var goes = side === 'before' ? row.marva : side === 'post' ? row.after : null;       // against the right
+					var newClass = side === 'post' ? 'm-new' : 'f-new', goneClass = side === 'before' ? 'm-gone' : 'f-gone';
+					if (isNew === 'added') td.className += ' ' + newClass;
+					if (goes === 'removed') td.className += ' ' + goneClass;
+					var fresh = isNew === 'changed' && left !== null ? pieces(row.tag, body, left, positions) : null;
+					var going = goes === 'changed' && right !== null ? pieces(row.tag, body, right, positions) : null;
+					if (!fresh && !going) { td.appendChild(document.createTextNode(body)); return td; }
+					var parts = fresh || going;
+					// the two markings are of the same field: when both are there they have the same pieces
+					var run = null;
+					parts.forEach(function (part, i) {
+						var cls = (fresh && !fresh[i].same ? newClass : '') + (going && going[i] && !going[i].same ? ' ' + goneClass : '');
+						cls = cls.trim();
+						if (!run || run.cls !== cls) { run = { cls: cls, text: '' }; run.node = cls ? el('span', { class: cls }) : document.createTextNode(''); td.appendChild(run.node); }
+						run.text += part.text;
+						run.node.textContent = run.text;
+					});
+					return td;
+				}
+
+				function what(row) {
+					var td = el('td', { class: 'common' });
+					if (row.marva && row.marva !== 'same') td.appendChild(el('div', {}, [el('span', { class: 'chip m-new', text: 'Marva' }), ' ' + row.marva]));
+					if (row.after && row.after !== 'same') {
+						var detail = row.reason || (row.details || []).join('; ');
+						td.appendChild(el('div', {}, [
+							el('span', { class: 'chip f-new', text: 'after' }), ' ' + (row.change || row.after) +
+							(detail ? ': ' + detail : '') + (row.category && row.category !== 'bibliographic' ? ' [' + row.category + ']' : '') +
+							(row.asBefore ? ' [as before Marva]' : '')]));
+					}
+					return td;
+				}
+
+				function differs(state) { return state !== null && state !== 'same'; }
+				function wanted(row, show) {
+					if (show === 'all') return true;
+					if (show === 'any') return differs(row.marva) || differs(row.after);
+					return differs(row.after) && row.category !== 'pipeline';
+				}
+
+				function when2(column) {
+					return (column.at ? when(column.at) + ' UTC' : '') + (column.version !== null && column.version !== undefined ? ', instance version ' + column.version : '');
+				}
+
+				function drawRecord(view) {
+					var s = view.session, show = view.show.value, body = view.body;
+					body.textContent = '';
+					var shown = 0;
+					s.rows.forEach(function (row) {
+						if (!wanted(row, show)) return;
+						shown++;
+						body.appendChild(el('tr', { class: row.category === 'pipeline' ? 'cat-pipeline' : '' }, [
+							el('td', { class: 'marc tag', text: row.tag }),
+							cell(row, 'before', s.leaderPositions), cell(row, 'post', s.leaderPositions), cell(row, 'folio', s.leaderPositions),
+							what(row)]));
+					});
+					if (!shown) body.appendChild(el('tr', {}, [el('td', { colspan: '5', class: 'note', text: s.rows.length ? 'No such fields.' : 'Nothing was kept for this session.' })]));
+					view.count.textContent = n(shown) + ' of ' + n(s.rows.length) + ' fields';
+				}
+
+				function session(eid) {
+					var out = $('rt-session');
+					$('rt-eid').value = eid;
+					out.textContent = 'Working…';
+					get('record?eId=' + encodeURIComponent(eid)).then(function (data) {
+						out.textContent = '';
+						views = [];
+						if (!data.sessions.length) { out.textContent = 'No session with that eId.'; return; }
+						data.sessions.forEach(function (s) {
+							var kind = KINDS.filter(function (k) { return k[0] === s.record; })[0];
+							var inMarva = s.rows.filter(function (r) { return differs(r.marva); }).length;
+							var after = s.rows.filter(function (r) { return differs(r.after) && r.category !== 'pipeline'; }).length;
+							var pipeline = s.rows.filter(function (r) { return differs(r.after) && r.category === 'pipeline'; }).length;
+							out.appendChild(el('p', {}, [
+								el('strong', { text: 'e' + s.eId + '  ' + (s.hrid || '') }),
+								'  post ' + (s.post === null ? '-' : s.post) + (s.postedAt ? ' at ' + when(s.postedAt) + ' UTC' : '') + (s.user ? ' by ' + s.user : '')]));
+							out.appendChild(el('p', { class: 'note', text:
+								(s.status === 'compared' ? (kind ? kind[1] + '. ' : '') : 'Not compared: ' + s.status + '. ') +
+								(s.columns.before.there && s.columns.post.there ? n(inMarva) + ' fields changed in Marva. ' : '') +
+								(s.columns.post.there && s.columns.folio.there ? n(after) + ' changed after Marva, and ' + n(pipeline) + ' that are the pipeline’s.' : '') }));
+
+							var show = el('select', {}, [
+								el('option', { value: 'all', text: 'every field' }),
+								el('option', { value: 'any', text: 'fields that differ anywhere' }),
+								el('option', { value: 'after', text: 'fields changed after Marva (not the pipeline’s)' })]);
+							var count = el('span', { class: 'note' });
+							out.appendChild(el('p', { class: 'sbs-controls' }, [
+								'Show ', show, ' ', count, ' ',
+								el('span', { class: 'chip m-new', text: 'new in Marva’s post' }), ' ',
+								el('span', { class: 'chip m-gone', text: 'not kept by Marva' }), ' ',
+								el('span', { class: 'chip f-new', text: 'new in FOLIO afterwards' }), ' ',
+								el('span', { class: 'chip f-gone', text: 'gone from FOLIO afterwards' }), ' ',
+								el('a', { href: api + 'session?eId=' + encodeURIComponent('e' + s.eId) + '&format=text', target: '_blank', rel: 'noopener', text: 'differences as text' })]));
+
+							var head = el('tr', {}, [el('th', { text: 'Tag' })].concat(SIDES.map(function (side) {
+								var column = s.columns[side[0]];
+								var sub = column.there ? when2(column) : (column.note || 'not there');
+								if (side[0] === 'post' && s.bf2marc) sub += (sub ? ', ' : '') + 'bibframe2marc ' + s.bf2marc;
+								if (side[0] === 'folio' && s.folioVersion) sub += (sub ? ', ' : '') + '884: ' + s.folioVersion;
+								return el('th', {}, [side[1], el('div', { class: 'sub', text: sub })]);
+							})).concat([el('th', { text: 'What changed' })]));
+							var body = el('tbody');
+							out.appendChild(el('table', { class: 'rt sbs' }, [
+								// a record that is not there keeps its column, narrow
+								el('colgroup', {}, [el('col', { style: 'width:3.2em' })].concat(SIDES.map(function (side) {
+									return el('col', s.columns[side[0]].there ? {} : { style: 'width:11em' });
+								})).concat([el('col', { style: 'width:17em' })])),
+								el('thead', {}, [head]), body]));
+							var view = { session: s, show: show, count: count, body: body };
+							views.push(view);
+							show.addEventListener('change', function () { drawRecord(view); });
+							drawRecord(view);
+						});
+						out.scrollIntoView({ behavior: 'smooth', block: 'start' });
+					}).catch(function (err) {
+						out.textContent = 'Could not read that session: ' + err.message;
+					});
+				}
+
+				// ---- the form ----
+				function day(offset) {
+					return new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+				}
+				$('rt-from').value = day(-7);
+				$('rt-to').value = day(0);
+				$('rt-range').addEventListener('change', function () {
+					$('rt-dates').style.display = this.value === 'dates' ? '' : 'none';
+				});
+				$('rt-form').addEventListener('submit', function (evt) { evt.preventDefault(); generate(); });
+				$('rt-session-form').addEventListener('submit', function (evt) {
+					evt.preventDefault();
+					var eid = $('rt-eid').value.trim();
+					if (!eid) return;
+					if (/^e?\d+$/.test(eid)) session(eid);
+					else $('rt-session').textContent = 'An eId is a number, with or without the e in front: e1796302287421.';
+				});
+				generate();
+			})();
+		</script>
+		<% } %>
+
+	</body>
+</html>

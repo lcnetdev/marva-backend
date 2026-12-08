@@ -24,6 +24,7 @@ const { createCipLookupRoutes } = require('./cipLookup');
 const { createFeatureFlagRoutes } = require('./featureFlags');
 const { createActivityStreamsRoutes } = require('./activityStreams');
 const { createWorkflowsRoutes } = require('./workflows');
+const { createRecordTrackerRoutes } = require('./recordTracker');
 
 module.exports = {
   createAdminRoutes,
@@ -45,5 +46,6 @@ module.exports = {
   createCipLookupRoutes,
   createFeatureFlagRoutes,
   createActivityStreamsRoutes,
-  createWorkflowsRoutes
+  createWorkflowsRoutes,
+  createRecordTrackerRoutes
 };

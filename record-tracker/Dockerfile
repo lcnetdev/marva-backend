@@ -9,7 +9,7 @@ ENV UV_PROJECT_ENVIRONMENT=/usr/local
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-cache
 
-COPY settings.py bf.py folio.py tracker.py server.py ./
+COPY settings.py bf.py folio.py tracker.py compare.py report.py server.py ./
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 RUN useradd --system --uid 1001 --no-create-home tracker \

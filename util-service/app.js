@@ -28,7 +28,8 @@ const {
   createCipLookupRoutes,
   createFeatureFlagRoutes,
   createActivityStreamsRoutes,
-  createWorkflowsRoutes
+  createWorkflowsRoutes,
+  createRecordTrackerRoutes
 } = require('./routes');
 const { optionalAuth } = require('./middleware/jwtAuth');
 const { getStagingCache, getProductionCache } = require('./services/cacheService');
@@ -196,6 +197,10 @@ function createApp(options) {
   // CIP lookup proxy routes (cip-lookup container)
   const cipLookupRouter = createCipLookupRoutes();
   app.use('/', cipLookupRouter);
+
+  // Record tracker report page and its proxy (record-tracker container)
+  const recordTrackerRouter = createRecordTrackerRoutes();
+  app.use('/', recordTrackerRouter);
 
   // Workflows storage (definitions, sessions, preferences; per user)
   const workflowsRouter = createWorkflowsRoutes({ getDb });
