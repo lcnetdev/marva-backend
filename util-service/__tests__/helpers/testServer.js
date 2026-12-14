@@ -79,16 +79,12 @@ function createTestApp(mongoUri, options = {}) {
 
   // MARVA 001 ID generation
   app.get('/marva001', async (req, res) => {
-    let currentNumber = state.marva001Obj.id;
-    const month = new Date().getMonth();
-    const fullYear = new Date().getFullYear();
-    const currentYear = fullYear.toString().slice(-2);
-    let recordYear = String(currentNumber).slice(1, 3);
+    const currentYear = String(new Date().getFullYear()).slice(-2);
+    const recordYear = String(state.marva001Obj.id).slice(1, 3);
 
     // Year change handling
-    if (month === 1 && recordYear < currentYear) {
-      state.marva001Obj.id = currentNumber + 10000000;
-      state.marva001Obj.id = Number(String(state.marva001Obj.id).slice(0, 3) + '0000000');
+    if (recordYear < currentYear) {
+      state.marva001Obj.id = Number(String(state.marva001Obj.id).slice(0, 1) + currentYear + '0000000');
     }
 
     let number = 'in0' + state.marva001Obj.id;
