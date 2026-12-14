@@ -1,7 +1,12 @@
+const express = require('express');
+const mongo = require('mongodb');
+const jwt = require('jsonwebtoken');
 const request = require('supertest');
 const { createTestApp, createBasicAuthHeader } = require('../helpers/testServer');
-const { connectTestDb, closeTestDb, seedCollection, clearCollection } = require('../helpers/testDb');
+const { connectTestDb, closeTestDb, seedCollection, clearCollection, getTestDb } = require('../helpers/testDb');
 const { idGeneration } = require('../helpers/fixtures');
+const { createIdsRoutes } = require('../../routes/ids');
+const { config } = require('../../config');
 
 describe('ID Generation', () => {
   let app;
@@ -194,6 +199,143 @@ describe('ID Generation', () => {
         const getResponse = await request(app).get('/marva001').expect(200);
         expect(getResponse.body.marva001).toBe('in01270000001');
       });
+    });
+  });
+});
+
+// the real router on a bare express app, with its counters stored the way server.js stores them
+describe('ID routes (routes/ids.js)', () => {
+  const thisYear = new Date().getFullYear();
+  const yy = (year) => String(year).slice(-2);
+  const bearer = 'Bearer ' + jwt.sign({ username: 'alice' }, config.jwt.secret, { expiresIn: '1h' });
+  const deploy = createBasicAuthHeader('deploypw', 'deploypw');
+  let deployPw;
+
+  beforeAll(async () => {
+    await connectTestDb();
+    deployPw = config.auth.deployPw;
+    config.auth.deployPw = 'deploypw';
+  });
+
+  afterAll(async () => {
+    config.auth.deployPw = deployPw;
+    await closeTestDb();
+  });
+
+  // an app whose counters start at these values, as util does after reading them at startup
+  async function appWith({ naco = 2026541580, marva001 = 1260006946 } = {}) {
+    const db = getTestDb();
+    await clearCollection('lccnNACO');
+    await clearCollection('marva001');
+    await db.collection('lccnNACO').insertOne({ id: naco });
+    await db.collection('marva001').insertOne({ id: marva001 });
+    const nacoIdObj = await db.collection('lccnNACO').findOne({});
+    const marva001Obj = await db.collection('marva001').findOne({});
+
+    const app = express();
+    app.use('/', createIdsRoutes({
+      getDb: () => getTestDb(),
+      mongo,
+      getNacoIdObj: () => nacoIdObj,
+      setNacoIdObj: () => {},
+      getMarva001Obj: () => marva001Obj,
+      setMarva001Obj: () => {}
+    }));
+    return app;
+  }
+
+  const stored = async (name) => (await getTestDb().collection(name).findOne({})).id;
+  // handing out a number answers before it saves, so give that write a moment
+  const storedAfterMint = async (name, expected) => {
+    for (let i = 0; i < 100 && (await stored(name)) !== expected; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    return stored(name);
+  };
+  const marva001 = async (app) => (await request(app).get('/marva001').set('Authorization', bearer).expect(200)).body.marva001;
+
+  describe('GET /marva001 at a change of year', () => {
+    it('starts the current year at serial 0000000 on the first request, in any month', async () => {
+      const app = await appWith({ marva001: Number('1' + yy(thisYear - 1) + '0006946') });
+
+      expect(await marva001(app)).toBe('in01' + yy(thisYear) + '0000000');
+      expect(await marva001(app)).toBe('in01' + yy(thisYear) + '0000001');
+      const next = Number('1' + yy(thisYear) + '0000002');
+      expect(await storedAfterMint('marva001', next)).toBe(next);
+    });
+
+    it('goes straight to the current year from a counter several years behind', async () => {
+      const app = await appWith({ marva001: Number('1' + yy(thisYear - 3) + '0000456') });
+
+      expect(await marva001(app)).toBe('in01' + yy(thisYear) + '0000000');
+    });
+
+    it('leaves a counter of the current year alone', async () => {
+      const app = await appWith({ marva001: Number('1' + yy(thisYear) + '0006946') });
+
+      expect(await marva001(app)).toBe('in01' + yy(thisYear) + '0006946');
+      expect(await marva001(app)).toBe('in01' + yy(thisYear) + '0006947');
+    });
+
+    it('leaves a counter set ahead to next year alone', async () => {
+      const app = await appWith({ marva001: Number('1' + yy(thisYear + 1) + '0000005') });
+
+      expect(await marva001(app)).toBe('in01' + yy(thisYear + 1) + '0000005');
+    });
+  });
+
+  describe('GET /lccnnaco', () => {
+    it('does not change year by itself', async () => {
+      const app = await appWith({ naco: (thisYear - 1) * 1000000 + 541580 });
+
+      const response = await request(app).get('/lccnnaco').set('Authorization', bearer).expect(200);
+      expect(response.body.id).toBe((thisYear - 1) * 1000000 + 541581);
+    });
+  });
+
+  describe('setting a counter', () => {
+    it('saves /lccnnaco/set at once, and the next number is the value + 1', async () => {
+      const app = await appWith();
+
+      const response = await request(app).get('/lccnnaco/set/2027500000').set('Authorization', deploy).expect(200);
+      expect(response.text).toBe('Set to:2027500000');
+      expect(await stored('lccnNACO')).toBe(2027500000);
+
+      const next = await request(app).get('/lccnnaco').set('Authorization', bearer).expect(200);
+      expect(next.body.id).toBe(2027500001);
+      expect(await storedAfterMint('lccnNACO', 2027500001)).toBe(2027500001);
+    });
+
+    it('saves /marva001/set at once, and the next number is the value itself', async () => {
+      const app = await appWith();
+      const value = Number('1' + yy(thisYear + 1) + '0000000');
+
+      const response = await request(app).get('/marva001/set/' + value).set('Authorization', deploy).expect(200);
+      expect(response.text).toBe('Set "marva001" to:' + value);
+      expect(await stored('marva001')).toBe(value);
+
+      expect(await marva001(app)).toBe('in0' + value);
+    });
+
+    it('says so when the value could not be saved', async () => {
+      const app = await appWith();
+      // the stored counters are replaced under a running util, as a restore does
+      await getTestDb().collection('lccnNACO').deleteMany({});
+      await getTestDb().collection('marva001').deleteMany({});
+
+      const naco = await request(app).get('/lccnnaco/set/2027500000').set('Authorization', deploy).expect(500);
+      expect(naco.text).toContain('in memory only');
+      const m001 = await request(app).get('/marva001/set/1270000000').set('Authorization', deploy).expect(500);
+      expect(m001.text).toContain('in memory only');
+    });
+
+    it('still requires deploy authentication', async () => {
+      const app = await appWith();
+
+      await request(app).get('/lccnnaco/set/2027500000').expect(401);
+      await request(app).get('/marva001/set/1270000000').set('Authorization', bearer).expect(401);
+      expect(await stored('lccnNACO')).toBe(2026541580);
+      expect(await stored('marva001')).toBe(1260006946);
     });
   });
 });

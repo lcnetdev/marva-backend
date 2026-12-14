@@ -34,6 +34,20 @@ function createIdsRoutes(options) {
     setMarva001Obj
   } = options;
 
+  /**
+   * Write a counter's current value to its collection, which is all that survives a restart.
+   * @returns {Promise<boolean>} false if there is no stored document to write to
+   */
+  async function saveCounter(collectionName, counter) {
+    const db = getDb();
+    if (!db || !counter._id) return false;
+    const result = await db.collection(collectionName).updateOne(
+      { _id: new mongo.ObjectId(counter._id) },
+      { $set: { id: counter.id } }
+    );
+    return result.matchedCount === 1;
+  }
+
   // ============================================
   // LCCN NACO ENDPOINTS
   // ============================================
@@ -53,13 +67,7 @@ function createIdsRoutes(options) {
 
     // Update database
     try {
-      const db = getDb();
-      if (db && nacoIdObj._id) {
-        await db.collection(COLLECTIONS.LCCN_NACO).updateOne(
-          { _id: new mongo.ObjectId(nacoIdObj._id) },
-          { $set: { id: nacoIdObj.id } }
-        );
-      }
+      await saveCounter(COLLECTIONS.LCCN_NACO, nacoIdObj);
     } catch (err) {
       console.error('Error updating lccnNACO:', err);
     }
@@ -67,9 +75,10 @@ function createIdsRoutes(options) {
 
   /**
    * GET /lccnnaco/set/:set - Set NACO ID value
+   * The next number handed out is this value + 1. Saved at once, so it holds across a restart.
    * Requires deploy authentication
    */
-  router.get('/lccnnaco/set/:set', (req, res) => {
+  router.get('/lccnnaco/set/:set', async (req, res) => {
     if (!hasDeployAuth(req)) {
       return res.set('WWW-Authenticate', 'Basic').status(401).send('Authentication required.');
     }
@@ -80,8 +89,18 @@ function createIdsRoutes(options) {
     }
 
     const nacoIdObj = getNacoIdObj();
-    if (nacoIdObj) {
-      nacoIdObj.id = setTo;
+    if (!nacoIdObj) {
+      return res.status(500).send('NACO ID not initialized');
+    }
+    nacoIdObj.id = setTo;
+
+    try {
+      if (!(await saveCounter(COLLECTIONS.LCCN_NACO, nacoIdObj))) {
+        return res.status(500).send('Set to:' + setTo + ' in memory only: no lccnNACO document to save it to');
+      }
+    } catch (err) {
+      console.error('Error updating lccnNACO:', err);
+      return res.status(500).send('Set to:' + setTo + ' in memory only: saving it failed');
     }
 
     res.status(200).send('Set to:' + setTo);
@@ -100,17 +119,14 @@ function createIdsRoutes(options) {
       return res.status(500).json({ error: 'MARVA001 ID not initialized' });
     }
 
-    let currentNumber = marva001Obj.id;
+    // Year change handling. The number is a leading digit, the two-digit year and a seven-digit
+    // serial, so the first request of a new year (by this server's clock) starts that year at
+    // serial 0000000. A number already in a later year is left alone.
+    const currentYear = String(new Date().getFullYear()).slice(-2);
+    const recordYear = String(marva001Obj.id).slice(1, 3);
 
-    // Year change handling
-    const month = new Date().getMonth();
-    const fullYear = new Date().getFullYear();
-    const currentYear = fullYear.toString().slice(-2);
-    let recordYear = String(currentNumber).slice(1, 3);
-
-    if (month === 1 && recordYear < currentYear) {
-      marva001Obj.id = currentNumber + 10000000;
-      marva001Obj.id = Number(String(marva001Obj.id).slice(0, 3) + '0000000');
+    if (recordYear < currentYear) {
+      marva001Obj.id = Number(String(marva001Obj.id).slice(0, 1) + currentYear + '0000000');
     }
 
     // Format with prefix
@@ -121,13 +137,7 @@ function createIdsRoutes(options) {
 
     // Update database
     try {
-      const db = getDb();
-      if (db && marva001Obj._id) {
-        await db.collection(COLLECTIONS.MARVA_001).updateOne(
-          { _id: new mongo.ObjectId(marva001Obj._id) },
-          { $set: { id: marva001Obj.id } }
-        );
-      }
+      await saveCounter(COLLECTIONS.MARVA_001, marva001Obj);
     } catch (err) {
       console.error('Error updating marva001:', err);
     }
@@ -135,9 +145,10 @@ function createIdsRoutes(options) {
 
   /**
    * GET /marva001/set/:set - Set MARVA001 ID value
+   * The next number handed out is this value itself. Saved at once, so it holds across a restart.
    * Requires deploy authentication
    */
-  router.get('/marva001/set/:set', (req, res) => {
+  router.get('/marva001/set/:set', async (req, res) => {
     if (!hasDeployAuth(req)) {
       return res.set('WWW-Authenticate', 'Basic').status(401).send('Authentication required.');
     }
@@ -148,8 +159,18 @@ function createIdsRoutes(options) {
     }
 
     const marva001Obj = getMarva001Obj();
-    if (marva001Obj) {
-      marva001Obj.id = setTo;
+    if (!marva001Obj) {
+      return res.status(500).send('MARVA001 ID not initialized');
+    }
+    marva001Obj.id = setTo;
+
+    try {
+      if (!(await saveCounter(COLLECTIONS.MARVA_001, marva001Obj))) {
+        return res.status(500).send('Set "marva001" to:' + setTo + ' in memory only: no marva001 document to save it to');
+      }
+    } catch (err) {
+      console.error('Error updating marva001:', err);
+      return res.status(500).send('Set "marva001" to:' + setTo + ' in memory only: saving it failed');
     }
 
     res.status(200).send('Set "marva001" to:' + setTo);
